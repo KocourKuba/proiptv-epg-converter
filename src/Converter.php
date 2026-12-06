@@ -1764,7 +1764,8 @@ class Converter
         $written = [];
         $channel_id = null;
         $picon_url = '';
-        $item_str = '';
+        $ch_items = [];
+        $ch_open_end = false;
         $programmes = 0;
         $epg_start = 0;
         $epg_end = 0;
@@ -1772,10 +1773,56 @@ class Converter
         $ch_last = 0;
         $ranges = [];
 
-        $flush = function () use (&$channel_id, &$picon_url, &$item_str, &$total,
-                                 &$ch_first, &$ch_last, &$ranges, $json_path) {
-            if ($channel_id === null || $item_str === '') {
+        $flush = function () use (&$channel_id, &$picon_url, &$ch_items, &$ch_open_end, &$total,
+                                 &$ch_first, &$ch_last, &$ranges, &$programmes,
+                                 &$epg_start, &$epg_end, $json_path) {
+            if ($channel_id === null || empty($ch_items)) {
                 return;
+            }
+
+            // 'stop' is optional in XMLTV: such a programme ends where the next one of the
+            // channel starts, the last one after an hour - as the plugin does it
+            if ($ch_open_end) {
+                $starts = [];
+                foreach ($ch_items as $item) {
+                    $starts[$item['time']] = true;
+                }
+                $starts = array_keys($starts);
+                sort($starts);
+                $next = [];
+                foreach ($starts as $i => $start) {
+                    $next[$start] = $starts[$i + 1] ?? $start + 3600;
+                }
+                foreach ($ch_items as &$item) {
+                    if ($item['time_to'] === false) {
+                        $item['time_to'] = $next[$item['time']];
+                    }
+                }
+                unset($item);
+            }
+
+            $item_str = '';
+            foreach ($ch_items as $item) {
+                if ($item_str !== '') {
+                    $item_str .= ",\n";
+                }
+                $item_str .= json_encode($item, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+
+                // the span the source covers, collected here because every programme
+                // is already decoded - a separate pass over it would not be free
+                ++$programmes;
+                if ($epg_start === 0 || $item['time'] < $epg_start) {
+                    $epg_start = $item['time'];
+                }
+                if ($ch_first === 0 || $item['time'] < $ch_first) {
+                    $ch_first = $item['time'];
+                }
+                if ($item['time_to'] > $epg_end) {
+                    $epg_end = $item['time_to'];
+                }
+                if ($item['time_to'] > $ch_last) {
+                    $ch_last = $item['time_to'];
+                }
             }
 
             // the span this channel covers, kept for the detail page. Collected here
@@ -1812,7 +1859,8 @@ class Converter
             if ($row_id !== $channel_id) {
                 $flush();
                 $channel_id = $row_id;
-                $item_str = '';
+                $ch_items = [];
+                $ch_open_end = false;
                 $ch_first = 0;
                 $ch_last = 0;
                 // a <programme> may name a channel that has no <channel> element - skip it,
@@ -1872,28 +1920,13 @@ class Converter
                     if ($tag->nodeType !== XML_ELEMENT_NODE || $tag->nodeName !== 'programme') continue;
 
                     $item = parse_programme_node($tag);
-                    if (!empty($item_str)) {
-                        $item_str .= ",\n";
-                    }
-                    $item_str .= json_encode($item, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+                    // a programme without a valid start cannot be placed, the plugin skips it too
+                    if ($item['time'] === false) continue;
 
-                    // the span the source covers, collected here because every programme
-                    // is already decoded - a separate pass over it would not be free
-                    ++$programmes;
-                    if ($item['time'] > 0) {
-                        if ($epg_start === 0 || $item['time'] < $epg_start) {
-                            $epg_start = $item['time'];
-                        }
-                        if ($ch_first === 0 || $item['time'] < $ch_first) {
-                            $ch_first = $item['time'];
-                        }
+                    if ($item['time_to'] === false) {
+                        $ch_open_end = true;
                     }
-                    if ($item['time_to'] > $epg_end) {
-                        $epg_end = $item['time_to'];
-                    }
-                    if ($item['time_to'] > $ch_last) {
-                        $ch_last = $item['time_to'];
-                    }
+                    $ch_items[] = $item;
                 }
             }
         }
