@@ -1,5 +1,6 @@
 ### Version 1.6.7
 - XMLTV: a programme without an end time (`stop` is optional) was written with `"time_to": false`. Its end is now the start of the next programme of the channel, one hour for the last one, as the plugin does it. A programme without a valid start time is skipped.
+- XMLTV: the last channel of a source without the closing `</tv>` tag (a cut-off or truncated file) had no guide, a channel with the id `0` was skipped, and a programme without the `channel` attribute could be counted to another channel.
 
 ### Version 1.6.6
 - New configuration options `connect_timeout` and `download_timeout`: timeouts for establishing the connection and for the whole download, in seconds, set once for every source. When not set, the built-in values are used (30 s for the connection, 0 - no deadline - for the download).
