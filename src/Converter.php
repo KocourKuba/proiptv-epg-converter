@@ -1567,7 +1567,8 @@ class Converter
 
                 $channel = $xml_node->documentElement;
                 $channel_id = $channel === null ? '' : $channel->getAttribute('id');
-                if (empty($channel_id)) continue;
+                // not empty(): a channel id "0" is valid
+                if ($channel_id === '') continue;
 
                 // one walk of the children collects the picon and every display-name
                 $picon_hash = '';
@@ -1626,6 +1627,9 @@ class Converter
 
             $start_program_block = 0;
             $prev_channel = null;
+            // the position right after the last complete </programme>: where the trailing
+            // channel block ends when the file has no </tv> (cut off or truncated download)
+            $last_close_end = 0;
             fseek($file, 0);
             while (!feof($file)) {
                 $tag_start_pos = ftell($file);
@@ -1642,12 +1646,19 @@ class Converter
                         if ($prev_channel !== null) {
                             $tag_end_pos = $end_tv + $tag_start_pos;
                             $stm->execute();
+                            $prev_channel = null;
                         }
                         break;
                     }
 
                     // if open tag not found - skip chunk
                     continue;
+                }
+
+                // the delimiter was consumed only when this element is complete
+                $chunk_end = ftell($file);
+                if ($chunk_end - $tag_start_pos === strlen($line) + 12) {
+                    $last_close_end = $chunk_end;
                 }
 
                 // end position include closing tag!
@@ -1660,6 +1671,13 @@ class Converter
                     continue;
                 }
 
+                // the attribute must belong to the open tag: an open tag without channel=
+                // would otherwise pick up a 'channel="' from the element body
+                $tag_end = strpos($line, '>', $offset);
+                if ($tag_end !== false && $ch_start > $tag_end) {
+                    continue;
+                }
+
                 $ch_start += 9;
                 $ch_end = strpos($line, '"', $ch_start);
                 if ($ch_end === false) {
@@ -1667,7 +1685,8 @@ class Converter
                 }
 
                 $channel_id = substr($line, $ch_start, $ch_end - $ch_start);
-                if (empty($channel_id)) continue;
+                // not empty(): a channel id "0" is valid
+                if ($channel_id === '') continue;
 
                 // This attribute is read straight out of the raw text, while the channel
                 // table holds ids the XML parser already decoded. Without decoding here an
@@ -1687,6 +1706,15 @@ class Converter
                     }
                     $prev_channel = $channel_id;
                     $start_program_block = $tag_start_pos;
+                }
+            }
+
+            // no </tv>: close the trailing channel block after its last complete programme,
+            // otherwise the last channel of a cut-off file is lost
+            if ($prev_channel !== null && $last_close_end > $start_program_block) {
+                $tag_end_pos = $last_close_end;
+                if ($stm->execute() === false) {
+                    Logger::log(Logger::Err, "Error inserting position start: $start_program_block end: $tag_end_pos for channel: $prev_channel");
                 }
             }
 
